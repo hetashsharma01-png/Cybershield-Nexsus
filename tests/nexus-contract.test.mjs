@@ -88,7 +88,7 @@ test('account UI supports registration, sign-in and sign-out', () => {
 test('database migration runner is opt-in, target-pinned and transactional', async () => {
   const runner = await readFile(new URL('../scripts/migrate-cybershield.js', import.meta.url), 'utf8');
   assert.ok(runner.includes("process.env.CYBERSHIELD_MIGRATE !== 'YES'"));
-  assert.ok(runner.includes("const EXPECTED_DATABASE = 'hetash_ai_db'"));
+  assert.ok(runner.includes('process.env.CYBERSHIELD_EXPECTED_DATABASE'));
   assert.ok(runner.includes("actualDatabase !== EXPECTED_DATABASE"));
   assert.ok(runner.includes("pg_advisory_xact_lock"));
   assert.ok(runner.includes("CREATE TABLE IF NOT EXISTS cybershield.schema_migrations"));
