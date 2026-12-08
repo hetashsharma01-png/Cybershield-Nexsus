@@ -4,8 +4,10 @@ import { readFile } from 'node:fs/promises';
 // This runner is deliberately opt-in and pinned to the already-approved database.
 // It never accepts a database name, schema name, or migration path from CLI input.
 const EXPECTED_DATABASE = process.env.CYBERSHIELD_EXPECTED_DATABASE;
-const MIGRATION_VERSION = '001_auth';
-const MIGRATION_URL = new URL('../database/migrations/001_auth.sql', import.meta.url);
+const MIGRATIONS = [
+  { version: '001_auth', url: new URL('../database/migrations/001_auth.sql', import.meta.url) },
+  { version: '002_usage_budgets', url: new URL('../database/migrations/002_usage_budgets.sql', import.meta.url) }
+];
 
 if (process.env.CYBERSHIELD_MIGRATE !== 'YES') {
   console.error('Refusing to run: set CYBERSHIELD_MIGRATE=YES only when you intentionally approve this migration.');
@@ -18,8 +20,6 @@ if (process.env.CYBERSHIELD_MIGRATE !== 'YES') {
   process.exitCode = 1;
 } else {
   const { Pool } = await import('pg');
-  const sql = await readFile(MIGRATION_URL, 'utf8');
-  const checksum = createHash('sha256').update(sql).digest('hex');
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     max: 1,
@@ -36,32 +36,33 @@ if (process.env.CYBERSHIELD_MIGRATE !== 'YES') {
     if (actualDatabase !== EXPECTED_DATABASE) {
       throw new Error('Connected database does not match the approved CyberShield database target.');
     }
-
     await client.query('CREATE SCHEMA IF NOT EXISTS cybershield');
     await client.query(
       'CREATE TABLE IF NOT EXISTS cybershield.schema_migrations (' +
       'version VARCHAR(80) PRIMARY KEY, checksum VARCHAR(64) NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())'
     );
-    const existing = await client.query(
-      'SELECT checksum FROM cybershield.schema_migrations WHERE version = $1',
-      [MIGRATION_VERSION]
-    );
-    if (existing.rowCount) {
-      if (existing.rows[0].checksum !== checksum) {
-        throw new Error('The recorded migration checksum differs; refusing to change an applied migration.');
+    for (const migration of MIGRATIONS) {
+      const sql = await readFile(migration.url, 'utf8');
+      const checksum = createHash('sha256').update(sql).digest('hex');
+      const existing = await client.query(
+        'SELECT checksum FROM cybershield.schema_migrations WHERE version = $1',
+        [migration.version]
+      );
+      if (existing.rowCount) {
+        if (existing.rows[0].checksum !== checksum) {
+          throw new Error('The recorded migration checksum differs for ' + migration.version + '; refusing to change an applied migration.');
+        }
+        console.log(migration.version + ' already applied; no changes needed.');
+        continue;
       }
-      await client.query('COMMIT');
-      console.log('CyberShield migration 001_auth is already applied; no changes were made.');
-    } else {
-      // The SQL file contains only cybershield-qualified DDL and runs in this transaction.
       await client.query(sql);
       await client.query(
         'INSERT INTO cybershield.schema_migrations (version, checksum) VALUES ($1, $2)',
-        [MIGRATION_VERSION, checksum]
+        [migration.version, checksum]
       );
-      await client.query('COMMIT');
-      console.log('CyberShield migration 001_auth applied successfully to the isolated cybershield schema.');
+      console.log('Applied ' + migration.version + '.');
     }
+    await client.query('COMMIT');
   } catch (error) {
     if (client) {
       try { await client.query('ROLLBACK'); } catch {}
