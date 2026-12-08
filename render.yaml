@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: cybershield-gemini
+    name: cybershield-nexsus
     runtime: node
     plan: free
     region: singapore
