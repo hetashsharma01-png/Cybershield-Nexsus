@@ -207,15 +207,19 @@ async function handle(req, res, url) {
       const email = normalizedEmail(body.email); const code = typeof body.code === 'string' ? body.code.trim() : '';
       if (!/^\d{6}$/.test(code)) return sendJson(res, 400, { verified: false, error: 'Enter the six-digit code.' });
       if (!await limit('verify-ip:' + ip, 15, 600) || !await limit('verify-email:' + email, 8, 600)) return sendJson(res, 429, { verified: false, error: 'Too many attempts. Request a new code later.' });
-      const result = await pool.query(
-        'UPDATE cybershield.email_verifications SET attempts = attempts + 1 WHERE email = $1 AND attempts < 5 AND expires_at > now() AND verified_at IS NULL RETURNING code_hash',
-        [email]
+      const expectedCodeHash = codeDigest(email, code);
+      const verified = await pool.query(
+        'UPDATE cybershield.email_verifications SET attempts = attempts + 1, verified_at = now(), code_hash = $3 ' +
+        'WHERE email = $1 AND code_hash = $2 AND attempts < 5 AND expires_at > now() AND verified_at IS NULL RETURNING email',
+        [email, expectedCodeHash, keyedDigest('verified:' + email)]
       );
-      const row = result.rows[0];
-      if (!row || !safeEqualHex(row.code_hash, codeDigest(email, code))) {
+      if (!verified.rowCount) {
+        await pool.query(
+          'UPDATE cybershield.email_verifications SET attempts = attempts + 1 WHERE email = $1 AND attempts < 5 AND expires_at > now() AND verified_at IS NULL',
+          [email]
+        );
         return sendJson(res, 400, { verified: false, error: 'Code is invalid or expired. Request a new one.' });
       }
-      await pool.query('UPDATE cybershield.email_verifications SET verified_at = now(), code_hash = $2 WHERE email = $1 AND verified_at IS NULL', [email, keyedDigest('verified:' + email)]);
       return sendJson(res, 200, { verified: true });
     }
 
