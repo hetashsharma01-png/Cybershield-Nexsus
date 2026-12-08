@@ -39,8 +39,9 @@ test('frontend does not call the external Piston execution API', () => {
   assert.ok(!html.includes('emkc.org/api/v2/piston/execute'));
 });
 
-test('frontend contains an inline script block', () => {
-  assert.ok(html.includes('<script>') && html.includes('</script>'));
+test('frontend loads its script from a same-origin external asset', () => {
+  assert.ok(html.includes('<script src="/app.js" defer></script>'));
+  assert.ok(!html.includes('<script>'));
 });
 
 test('account backend includes secure verification, password hashing and sessions', async () => {
