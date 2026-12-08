@@ -5,7 +5,7 @@ const BASE_HEADERS = Object.freeze({
     "object-src 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
-    "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net",
+    "script-src 'self' blob: 'wasm-unsafe-eval' https://cdn.jsdelivr.net",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: https:",
