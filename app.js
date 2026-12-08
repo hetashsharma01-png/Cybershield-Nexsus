@@ -895,8 +895,7 @@ async function runProjectCode(){
 </style><main style="font-family:system-ui;padding:24px"><h1>CSS preview</h1><p>This sample text shows your CSS styles.</p><button>Example button</button></main>';$('projectPreview').srcdoc=doc;out.textContent='CSS applied to the sample page in the isolated preview.';}
   else if(lang==='JavaScript'){
    var frame=document.createElement('iframe');frame.sandbox='allow-scripts';frame.hidden=true;document.body.appendChild(frame);
-   var payload=JSON.stringify(code);
-   var bootstrap='const lines=[];console.log=(...a)=>lines.push(a.map(x=>typeof x==="object"?JSON.stringify(x):String(x)).join(" "));try{(new Function('+payload+'))();parent.postMessage({kind:"cs-result",lines},"*")}catch(e){parent.postMessage({kind:"cs-error",error:e.message},"*")}';
+   var bootstrap='const lines=[];console.log=(...a)=>lines.push(a.map(x=>typeof x==="object"?JSON.stringify(x):String(x)).join(" "));try{\\n'+code+'\\n;parent.postMessage({kind:"cs-result",lines},"*")}catch(e){parent.postMessage({kind:"cs-error",error:e.message},"*")}';
    var scriptUrl=URL.createObjectURL(new Blob([bootstrap],{type:'text/javascript'}));
    frame.srcdoc='<!doctype html><script src="'+scriptUrl+'"><\\/script>';
    await new Promise(function(resolve){var done=false;var timer;function finish(msg){if(done)return;done=true;window.removeEventListener('message',listener);clearTimeout(timer);URL.revokeObjectURL(scriptUrl);frame.remove();out.textContent=msg;resolve();}function listener(ev){if(ev.source!==frame.contentWindow||!ev.data||!String(ev.data.kind).startsWith('cs-'))return;finish(ev.data.kind==='cs-error'?'Error: '+ev.data.error:(ev.data.lines.join('\\n')||'Program finished. No console output.'));}window.addEventListener('message',listener);timer=setTimeout(function(){finish('Execution timed out after 3 seconds.');},3000);});
