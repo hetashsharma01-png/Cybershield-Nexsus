@@ -236,7 +236,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'POST' && url.pathname === '/api/gemini') {
     try {
-      if (!/^application\\/json(?:\\s*;|$)/i.test(req.headers['content-type'] || '')) return json(res, 415, { error: 'Content-Type must be application/json.' });
+      if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return json(res, 415, { error: 'Content-Type must be application/json.' });
       // Gemini calls incur provider usage, so every AI request requires a valid account session.
       const account = await authService.authorizeAi(req);
       const body = await readJson(req);
