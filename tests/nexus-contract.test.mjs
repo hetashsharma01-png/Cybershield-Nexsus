@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 
 const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 
 test('server includes the Nexus orchestration route', () => {
   assert.ok(server.includes('runNexusOrchestration'));
@@ -19,14 +20,14 @@ test('Nexus orchestrator uses fixed roles and two specialists', () => {
 
 test('team mode is validated and has a separate limiter', () => {
   assert.ok(server.includes("'auto', 'security', 'code', 'learning', 'project'"));
-  assert.ok(server.includes('orchestrationAllowed(clientIp(req))'));
-  assert.ok(server.includes('return b.count <= 3'));
+  assert.ok(server.includes('authService.authorizeTeam(account.userId)'));
+  assert.ok(server.includes('authService.consumeProviderCall(userId, GLOBAL_DAILY_CALL_CAP, 60)'));
 });
 
 test('frontend exposes the coordinator and calls orchestrate', () => {
   assert.ok(html.includes('id="nexusCoordinator"'));
-  assert.ok(html.includes("task:'orchestrate'"));
-  assert.ok(html.includes('answer.textContent=data.text'));
+  assert.ok(app.includes("task:'orchestrate'"));
+  assert.ok(app.includes('answer.textContent=data.text'));
 });
 
 test('all 13 original CyberShield views remain present', () => {
@@ -39,8 +40,9 @@ test('frontend does not call the external Piston execution API', () => {
   assert.ok(!html.includes('emkc.org/api/v2/piston/execute'));
 });
 
-test('frontend contains an inline script block', () => {
-  assert.ok(html.includes('<script>') && html.includes('</script>'));
+test('frontend loads its script from a same-origin external asset', () => {
+  assert.ok(html.includes('<script src="/app.js" defer></script>'));
+  assert.ok(!html.includes('<script>'));
 });
 
 test('account backend includes secure verification, password hashing and sessions', async () => {
@@ -65,13 +67,19 @@ test('account backend includes secure verification, password hashing and session
   assert.ok(auth.includes('INTO cybershield.auth_rate_limits'));
   assert.ok(!/\b(?:INSERT INTO|UPDATE|FROM|JOIN|DELETE FROM) (?:users|auth_sessions|email_verifications|auth_rate_limits)\b/.test(auth));
   assert.ok(auth.includes('async authorizeAi(req)'));
-  assert.ok(auth.includes("limit('ai-user:' + session.user_id, 30, 60)"));
-  assert.ok(auth.includes("limit('ai-day:' + session.user_id, 200, 86400)"));
+  assert.ok(auth.includes("limit('ai-user:' + session.user_id, 10, 60)"));
+  assert.ok(auth.includes("limit('ai-day:' + session.user_id, 20, 86400)"));
+  assert.ok(auth.includes('async function consumeProviderCall'));
+  assert.ok(auth.includes('provider_usage_daily'));
+  assert.ok(auth.includes('provider_usage_users'));
   assert.ok(auth.includes("limit('ai-team:' + userId, 3, 60)"));
   assert.ok(schema.includes('CREATE TABLE IF NOT EXISTS cybershield.users'));
   assert.ok(schema.includes('CREATE TABLE IF NOT EXISTS cybershield.auth_sessions'));
   assert.ok(schema.includes('CREATE TABLE IF NOT EXISTS cybershield.email_verifications'));
   assert.ok(schema.includes('CREATE TABLE IF NOT EXISTS cybershield.auth_rate_limits'));
+  const usageSchema = await readFile(new URL('../database/migrations/002_usage_budgets.sql', import.meta.url), 'utf8');
+  assert.ok(usageSchema.includes('CREATE TABLE IF NOT EXISTS cybershield.provider_usage_daily'));
+  assert.ok(usageSchema.includes('CREATE TABLE IF NOT EXISTS cybershield.provider_usage_users'));
   assert.ok(!/\\b(?:CREATE TABLE|ALTER TABLE|DROP TABLE) (?!IF NOT EXISTS cybershield\\.)/.test(schema));
   assert.ok(!schema.includes('CREATE TABLE IF NOT EXISTS public.'));
   assert.ok(!schema.includes('DROP SCHEMA'));
@@ -79,15 +87,16 @@ test('account backend includes secure verification, password hashing and session
 
 test('account UI supports registration, sign-in and sign-out', () => {
   assert.ok(html.includes('id="accountLogout"'));
-  assert.ok(html.includes("'/api/auth/register'"));
-  assert.ok(html.includes("'/api/auth/login'"));
-  assert.ok(html.includes("'/api/auth/logout'"));
-  assert.ok(html.includes("'/api/auth/me'"));
+  assert.ok(app.includes("'/api/auth/register'"));
+  assert.ok(app.includes("'/api/auth/login'"));
+  assert.ok(app.includes("'/api/auth/logout'"));
+  assert.ok(app.includes("'/api/auth/me'"));
 });
 
 test('database migration runner is opt-in, target-pinned and transactional', async () => {
   const runner = await readFile(new URL('../scripts/migrate-cybershield.js', import.meta.url), 'utf8');
   assert.ok(runner.includes("process.env.CYBERSHIELD_MIGRATE !== 'YES'"));
+  assert.ok(runner.includes('002_usage_budgets'));
   assert.ok(runner.includes('process.env.CYBERSHIELD_EXPECTED_DATABASE'));
   assert.ok(runner.includes("actualDatabase !== EXPECTED_DATABASE"));
   assert.ok(runner.includes("pg_advisory_xact_lock"));
@@ -106,4 +115,20 @@ test('migration runner refuses to connect unless explicitly enabled', () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Refusing to run/);
   assert.doesNotMatch(result.stderr, /ECONNREFUSED|ENOTFOUND|password authentication failed/i);
+});
+
+
+test('frontend script is external and CSP does not permit inline scripts', async () => {
+  const security = await readFile(new URL('../backend/security.js', import.meta.url), 'utf8');
+  assert.ok(html.includes('<script src="/app.js" defer></script>'));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!security.includes("'unsafe-inline' 'wasm-unsafe-eval'"));
+  const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+  assert.ok(app.length > 1000);
+});
+
+test('provider budgets are applied to every Gemini call and readiness checks the new schema', () => {
+  assert.ok(server.includes('GLOBAL_GEMINI_CALLS_PER_DAY'));
+  assert.ok(server.includes('authService.consumeProviderCall(userId, GLOBAL_DAILY_CALL_CAP, 60)'));
+  assert.ok(server.includes('return json(res, ready ? 200 : 503'));
 });
