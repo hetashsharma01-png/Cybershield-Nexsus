@@ -14,6 +14,7 @@ const SECURE_COOKIE = process.env.NODE_ENV === 'production';
 const SESSION_COOKIE = SECURE_COOKIE ? '__Host-cs_session' : 'cs_session';
 const CSRF_COOKIE = SECURE_COOKIE ? '__Host-cs_csrf' : 'cs_csrf';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+let rateLimitOps = 0;
 // The CyberShield schema is isolated from every other project sharing this PostgreSQL instance.
 const pool = DATABASE_URL ? new Pool({ connectionString: DATABASE_URL, options: '-c search_path=cybershield', max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 5000 }) : null;
 
@@ -105,7 +106,30 @@ async function limit(key, maximum, seconds) {
     'window_started_at = CASE WHEN auth_rate_limits.window_started_at <= now() - make_interval(secs => $2::double precision) THEN now() ELSE auth_rate_limits.window_started_at END RETURNING request_count',
     [bucketKey, seconds]
   );
+  if (++rateLimitOps % 500 === 0) await pool.query("DELETE FROM cybershield.auth_rate_limits WHERE window_started_at < now() - interval '2 days'");
   return Number(result.rows[0].request_count) <= maximum;
+}
+async function consumeProviderCall(userId, globalMaximum, userMaximum) {
+  requireConfig();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('INSERT INTO cybershield.provider_usage_daily (usage_date, calls) VALUES (CURRENT_DATE, 0) ON CONFLICT (usage_date) DO NOTHING');
+    await client.query('INSERT INTO cybershield.provider_usage_users (user_id, usage_date, calls) VALUES ($1, CURRENT_DATE, 0) ON CONFLICT (user_id, usage_date) DO NOTHING', [userId]);
+    const global = await client.query('SELECT calls FROM cybershield.provider_usage_daily WHERE usage_date = CURRENT_DATE FOR UPDATE');
+    const user = await client.query('SELECT calls FROM cybershield.provider_usage_users WHERE user_id = $1 AND usage_date = CURRENT_DATE FOR UPDATE', [userId]);
+    if (Number(global.rows[0]?.calls || 0) >= globalMaximum || Number(user.rows[0]?.calls || 0) >= userMaximum) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    await client.query('UPDATE cybershield.provider_usage_daily SET calls = calls + 1 WHERE usage_date = CURRENT_DATE');
+    await client.query('UPDATE cybershield.provider_usage_users SET calls = calls + 1 WHERE user_id = $1 AND usage_date = CURRENT_DATE', [userId]);
+    await client.query('COMMIT');
+    return true;
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch {}
+    throw error;
+  } finally { client.release(); }
 }
 async function sendVerificationEmail(email, code) {
   requireEmailConfig();
@@ -250,10 +274,10 @@ export function createAuthService() {
       requireConfig();
       const session = await getSession(req);
       if (!session) throw Object.assign(new Error('Sign in to use CyberShield AI services.'), { status: 401 });
-      if (!await limit('ai-user:' + session.user_id, 30, 60)) {
+      if (!await limit('ai-user:' + session.user_id, 10, 60)) {
         throw Object.assign(new Error('AI request limit reached for this account. Wait a minute and try again.'), { status: 429 });
       }
-      if (!await limit('ai-day:' + session.user_id, 200, 86400)) {
+      if (!await limit('ai-day:' + session.user_id, 20, 86400)) {
         throw Object.assign(new Error('Daily AI allowance reached for this account. Try again tomorrow.'), { status: 429 });
       }
       return { userId: session.user_id };
@@ -261,9 +285,12 @@ export function createAuthService() {
     async authorizeTeam(userId) {
       return limit('ai-team:' + userId, 3, 60);
     },
+    async consumeProviderCall(userId, globalMaximum, userMaximum) {
+      return consumeProviderCall(userId, globalMaximum, userMaximum);
+    },
     async health() {
       if (!pool || SESSION_SECRET.length < 32) return { configured: false, database: false };
-      try { await pool.query('SELECT 1'); return { configured: true, database: true }; }
+      try { await pool.query('SELECT 1 FROM cybershield.provider_usage_daily LIMIT 1'); await pool.query('SELECT 1 FROM cybershield.provider_usage_users LIMIT 1'); return { configured: true, database: true }; }
       catch { return { configured: true, database: false }; }
     }
   };
