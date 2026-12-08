@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 
 const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 
 test('server includes the Nexus orchestration route', () => {
   assert.ok(server.includes('runNexusOrchestration'));
@@ -25,8 +26,8 @@ test('team mode is validated and has a separate limiter', () => {
 
 test('frontend exposes the coordinator and calls orchestrate', () => {
   assert.ok(html.includes('id="nexusCoordinator"'));
-  assert.ok(html.includes("task:'orchestrate'"));
-  assert.ok(html.includes('answer.textContent=data.text'));
+  assert.ok(app.includes("task:'orchestrate'"));
+  assert.ok(app.includes('answer.textContent=data.text'));
 });
 
 test('all 13 original CyberShield views remain present', () => {
@@ -86,10 +87,10 @@ test('account backend includes secure verification, password hashing and session
 
 test('account UI supports registration, sign-in and sign-out', () => {
   assert.ok(html.includes('id="accountLogout"'));
-  assert.ok(html.includes("'/api/auth/register'"));
-  assert.ok(html.includes("'/api/auth/login'"));
-  assert.ok(html.includes("'/api/auth/logout'"));
-  assert.ok(html.includes("'/api/auth/me'"));
+  assert.ok(app.includes("'/api/auth/register'"));
+  assert.ok(app.includes("'/api/auth/login'"));
+  assert.ok(app.includes("'/api/auth/logout'"));
+  assert.ok(app.includes("'/api/auth/me'"));
 });
 
 test('database migration runner is opt-in, target-pinned and transactional', async () => {
