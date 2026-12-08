@@ -278,6 +278,9 @@ export function createAuthService() {
       requireConfig();
       const session = await getSession(req);
       if (!session) throw Object.assign(new Error('Sign in to use CyberShield AI services.'), { status: 401 });
+      if (!await limit('ai-ip:' + (req.socket.remoteAddress || 'unknown'), 30, 60)) {
+        throw Object.assign(new Error('Too many AI requests from this network. Wait a minute and try again.'), { status: 429 });
+      }
       if (!await limit('ai-user:' + session.user_id, 10, 60)) {
         throw Object.assign(new Error('AI request limit reached for this account. Wait a minute and try again.'), { status: 429 });
       }
