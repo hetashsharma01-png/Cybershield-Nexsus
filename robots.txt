@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://cybershield-nexsus.onrender.com/sitemap.xml
